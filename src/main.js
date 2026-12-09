@@ -8,6 +8,8 @@ import { createEffects } from "./effects.js";
 import { createGarageUi } from "./garageUi.js";
 import { colorOf, createGarageState, picked, saveData, stepOption } from "./garageState.js";
 import { createInput, TOUCH_LAYOUT_QUERY } from "./input.js";
+import { createGhostView } from "./ghostView.js";
+import { createLastRunGhost } from "./lastRunGhost.js";
 import { MAPS } from "./maps.js";
 import { canEnterCar, createWalker, doorSpots, stepWalker } from "./onFoot.js";
 import { createCar, fitCar, placeCar, resetCar, stepCar, carAxes } from "./physics.js";
@@ -23,7 +25,7 @@ import { createTuningPanel } from "./tuningPanel.js";
 import { createTuningControls } from "./tuningUi.js";
 import { createTuningExport } from "./tuningExport.js";
 import { buy, carTuning, createProgress, earn, levelsFor } from "./upgrades.js";
-import { buildYard } from "./yard.js";
+import { buildYard, FIGURE_EIGHT_CONES } from "./yard.js";
 
 const PHYSICS_DT = 1 / 240;
 const WALL_HIT = 3.5; // m/s into a wall that ends a combo; anything softer is a scrape
@@ -77,8 +79,7 @@ function cone(x, z) {
 	yard.group.add(mesh);
 	cones.push({ mesh, home: new THREE.Vector3(x, 0, z), vel: new THREE.Vector3(), spin: new THREE.Vector3(), hit: false });
 }
-cone(-17, -62); // figure-eight
-cone(17, -62);
+for (const [x, z] of FIGURE_EIGHT_CONES) cone(x, z);
 for (let i = 0; i < 10; i++) cone(62, -34 + i * 12.5); // slalom
 for (let i = 0; i < 16; i++) {
 	const a = (i / 16) * Math.PI * 2;
@@ -135,6 +136,12 @@ const saveGarage = () => save(SAVE_KEY, saveData(garage));
 const saveProgress = () => save(PROGRESS_KEY, progress);
 const garage = createGarageState(loadSaved(SAVE_KEY), touchLayout.matches);
 const progress = createProgress(loadSaved(PROGRESS_KEY));
+const ghost = createLastRunGhost({
+	read: (map) => loadSaved(`smoke-cult-last-run-ghost-v1-${map}`),
+	write: (map, poses) => save(`smoke-cult-last-run-ghost-v1-${map}`, poses),
+	draw: createGhostView(scene),
+	enabled: picked(garage, "ghost").id === "on",
+});
 let records = readRecords(loadSaved(RECORDS_KEY));
 let tougeRecords = readRecords(loadSaved(TOUGE_RECORDS_KEY) ?? { combo: loadSaved("smoke-cult-cinder-pass-records-v1")?.combo });
 function applyRecords() {
@@ -197,6 +204,7 @@ function payBanked() {
 }
 
 function activateMap(map) {
+	ghost.cancel();
 	const mountain = map.id === "touge";
 	if (mountain && !tougeScenery) {
 		tougeScenery = buildTougeScenery(course);
@@ -226,6 +234,7 @@ function activateMap(map) {
 }
 
 function restartTouge(spot = course.spawn, message = "CROSS START TO BEGIN") {
+	ghost.cancel();
 	if (liftTravel !== null) liftRig.move(0);
 	liftTravel = null;
 	placeCar(car, spot.x, spot.z, spot.yaw);
@@ -245,6 +254,7 @@ function atLiftBase() {
 
 function boardLift() {
 	if (!atLiftBase() || car.speed >= 8) return;
+	ghost.cancel();
 	finishScore(score, "Boarded the lift");
 	const position = liftRig.move(0);
 	placeCar(car, position.x, position.z, course.baseSpawn.yaw);
@@ -314,6 +324,7 @@ function resetChaseView(spot, ground = 0) {
 }
 
 function setMode(next) {
+	if (next !== "drive") ghost.cancel();
 	mode = next;
 	const onFoot = mode === "walk";
 	document.body.classList.toggle("garage", mode === "garage");
@@ -384,6 +395,7 @@ const input = createInput({
 		if (mode === "garage") return;
 		if (mode === "walk") { seatTransition = null; resetWalker(); return; }
 		if (onTouge) { teleportSummit(); return; }
+		ghost.cancel();
 		finishScore(score, "Car reset");
 		// Near the road, go back onto it facing the right way. Anywhere else, just get back on your wheels.
 		const near = nearestSample(track, car.pos[0], car.pos[2]);
@@ -525,6 +537,7 @@ const garageUi = createGarageUi($("garage"), garage, progress, {
 		else if (key === "kit" || key === "wheels" || key === "decal") buildCarModel();
 		else if (key === "graphics") applyGraphics();
 		else if (key === "sound") applySound();
+		else if (key === "ghost") ghost.setEnabled(picked(garage, "ghost").id === "on");
 		else if (["paint", "rims", "decalColor", "glow", "smoke"].includes(key)) applyLook();
 		saveGarage();
 	},
@@ -747,7 +760,12 @@ const clock = (seconds) => {
 };
 function updateLap(dt) {
 	const earned = score.total + Math.floor(score.points); // a combo still running counts toward the lap
+	const wasRunning = lap.running;
 	const event = stepLap(lap, track, car.pos[0], car.pos[2], car.speed, dt, earned);
+	if (event === "lap") ghost.finish(lap.last, car);
+	if (event || (!wasRunning && lap.running)) ghost.start("yard", car);
+	if (lap.running && lap.valid) ghost.frame(lap.time, car);
+	else ghost.cancel();
 	if (event === "lap") {
 		savePersonalBests();
 		flash(`LAP ${lap.lap} · ${clock(lap.last)}`);
@@ -771,11 +789,19 @@ function updateLap(dt) {
 function updateTouge(dt, touchedRail) {
 	const earned = score.total + Math.floor(score.points);
 	const event = stepTougeRun(tougeRun, course, car, dt, earned, { touchedRail, comboActive: score.active });
-	if (event?.type === "start") flash("DESCENT STARTED");
+	if (event?.type === "start") {
+		ghost.start("touge", car);
+		flash("DESCENT STARTED");
+	}
+	if (tougeRun.status === "running") ghost.frame(tougeRun.time, car);
 	if (event?.type === "checkpoint") flash(event.label.toUpperCase());
 	if (event?.type === "rail" && awardBonus(score, `Clean rail drift +${event.points} × multiplier`, event.points)) flash("CLEAN RAIL DRIFT");
-	if (event?.type === "void") flash("RUN VOID · RETURN TO SUMMIT TO RETRY");
+	if (event?.type === "void") {
+		ghost.cancel();
+		flash("RUN VOID · RETURN TO SUMMIT TO RETRY");
+	}
 	if (event?.type === "finish") {
+		ghost.finish(event.time, car);
 		finishScore(score, "Descent finished", true);
 		savePersonalBests(event);
 		flash(`FINISH · ${clock(event.time)} · ${event.score.toLocaleString()} PTS`, 3.5);
@@ -856,6 +882,7 @@ function driveFrame(dt, controls) {
 		accumulator -= PHYSICS_DT;
 	}
 	if (car.pos.some((n) => !Number.isFinite(n)) || car.pos[1] < world.groundHeight(car.pos[0], car.pos[2]) - 20) {
+		ghost.cancel();
 		finishScore(score, "Car recovered");
 		if (onTouge) restartTouge();
 		else placeCar(car, track.spawn.x, track.spawn.z, track.spawn.yaw);
@@ -871,7 +898,7 @@ function driveFrame(dt, controls) {
 	payBanked();
 	if (!onTouge) checkBay();
 	updateCamera(dt);
-	sound.update(car, tuning.TopSpeed, tuning.ReverseSpeed);
+	sound.update(car, tuning.TopSpeed, tuning.ReverseSpeed, world);
 	drawMinimap();
 
 	$("speed").textContent = Math.round(car.speed * 3.6);

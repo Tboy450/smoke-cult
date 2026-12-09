@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { GARAGE, PAD, PADDOCK, ROAD_WIDTH } from "./track.js";
 
 const PINK = 0xff2aa0;
+export const FIGURE_EIGHT_CONES = [[-17, -62], [17, -62]];
 
 // Same scenery every load.
 function random(seed) {
@@ -85,6 +86,40 @@ function rectangle(r, material, tile) {
 	mesh.position.set((r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
 	mesh.receiveShadow = true;
 	return mesh;
+}
+
+function practicePaint() {
+	const [[left, centerZ], [right]] = FIGURE_EIGHT_CONES;
+	const center = (left + right) / 2;
+	const span = right - left;
+	const swing = span * 0.82;
+	const steps = 128;
+	const halfWidth = 0.15;
+	const positions = [];
+	const indices = [];
+	for (let i = 0; i < steps; i++) {
+		const angle = i / steps * Math.PI * 2;
+		const sin = Math.sin(angle);
+		const cos = Math.cos(angle);
+		const x = center + span * sin;
+		const z = centerZ + swing * sin * cos;
+		// A shallow, continuous crossover around the existing cones, widened perpendicular to travel.
+		const dx = span * cos;
+		const dz = swing * Math.cos(2 * angle);
+		const norm = halfWidth / Math.hypot(dx, dz);
+		positions.push(x + dz * norm, 0, z - dx * norm, x - dz * norm, 0, z + dx * norm);
+		const here = i * 2;
+		const next = (i + 1) % steps * 2;
+		indices.push(here, here + 1, next, here + 1, next + 1, next);
+	}
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+	geometry.setIndex(indices);
+	geometry.computeVertexNormals();
+	const paint = new THREE.Mesh(geometry, flat({ color: 0xa28d73 }, 2));
+	paint.name = "Test Pad figure-eight paint";
+	paint.receiveShadow = true;
+	return paint;
 }
 
 function sign(text, { width = 1024, height = 256, color = "#ff2aa0", background = "#12081a", font = "900 150px 'Arial Black', Impact, sans-serif" } = {}) {
@@ -271,6 +306,7 @@ function buildGround(scene, track) {
 		g.fillRect(0, 0, 5, h);
 	}, [1, 1]);
 	scene.add(rectangle(PAD, flat({ map: grid }, 1), 25));
+	scene.add(practicePaint());
 	scene.add(rectangle(PADDOCK, flat({ map: asphalt([1, 1]) }, 1), 16));
 }
 

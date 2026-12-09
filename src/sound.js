@@ -1,13 +1,30 @@
-// Engine and tire sound, made in code. Browsers only allow audio after a real user gesture, and phones are the strictest:
+// Engine, tire and gravel sound, made in code. Browsers only allow audio after a real user gesture, and phones are the strictest:
 // a touch counts when the finger lifts, not when it lands, and audio can get suspended again later (a call, a locked phone).
 // So every gesture retries until sound is actually running, rather than trying once.
 
 const GESTURES = ["pointerup", "touchend", "click", "keydown", "mousedown"];
 const VOLUME = 0.25;
 
+function gravelBuffer(ctx) {
+	const rate = ctx.sampleRate;
+	const buffer = ctx.createBuffer(1, rate, rate);
+	const samples = buffer.getChannelData(0);
+	const decay = Math.exp(-1 / (rate * 0.006));
+	let envelope = 0, untilPebble = 0;
+	for (let i = 0; i < samples.length; i++) {
+		if (untilPebble-- <= 0) {
+			envelope = 0.35 + Math.random() * 0.6;
+			untilPebble = Math.floor(rate * (0.011 + Math.random() * 0.026));
+		}
+		samples[i] = (2 * Math.random() - 1) * (0.14 + envelope);
+		envelope *= decay;
+	}
+	return buffer;
+}
+
 export function createSound({ AudioContextClass = globalThis.AudioContext ?? globalThis.webkitAudioContext, events = globalThis, doc = globalThis.document, enabled: startEnabled = true } = {}) {
 	let ctx = null;
-	let engine, engineFilter, engineGain, squealBand, squealGain, master;
+	let engine, engineFilter, engineGain, squealBand, squealGain, gravelBand, gravelGain, master;
 	let enabled = startEnabled;
 
 	function build() {
@@ -37,6 +54,17 @@ export function createSound({ AudioContextClass = globalThis.AudioContext ?? glo
 		squealGain.gain.value = 0;
 		src.connect(squealBand).connect(squealGain).connect(master);
 		src.start();
+		const gravel = ctx.createBufferSource();
+		gravel.buffer = gravelBuffer(ctx);
+		gravel.loop = true;
+		gravelBand = ctx.createBiquadFilter();
+		gravelBand.type = "bandpass";
+		gravelBand.frequency.value = 680;
+		gravelBand.Q.value = 0.75;
+		gravelGain = ctx.createGain();
+		gravelGain.gain.value = 0;
+		gravel.connect(gravelBand).connect(gravelGain).connect(master);
+		gravel.start();
 	}
 
 	function unlock() {
@@ -74,8 +102,9 @@ export function createSound({ AudioContextClass = globalThis.AudioContext ?? glo
 			engineFilter.frequency.setTargetAtTime(630, t, 0.2);
 			engineGain.gain.setTargetAtTime(0.12, t, 0.2);
 			squealGain.gain.setTargetAtTime(0, t, 0.05);
+			gravelGain.gain.setTargetAtTime(0, t, 0.05);
 		},
-		update(car, topSpeed, reverseSpeed) {
+		update(car, topSpeed, reverseSpeed, world) {
 			if (!ctx) return;
 			const backing = car.drive < 0 || car.forwardSpeed < -0.5;
 			const v = Math.abs(car.forwardSpeed);
@@ -96,6 +125,17 @@ export function createSound({ AudioContextClass = globalThis.AudioContext ?? glo
 			engineGain.gain.setTargetAtTime(0.18 + pedal * 0.52, t, 0.08);
 			squealBand.frequency.setTargetAtTime(1400 + Math.min(1100, slip * 45 + v * 10), t, 0.06);
 			squealGain.gain.setTargetAtTime(Math.min(0.64, Math.max(0, (slip - 3.2) / 17)), t, 0.06);
+			const travel = car.speed ?? v;
+			let gravelTires = 0;
+			if (travel > 0.8 && world?.gripAt) {
+				for (const { contact } of car.wheels) {
+					if (contact && world.gripAt(contact[0], contact[2]) < 0.99) gravelTires++;
+				}
+			}
+			const rolling = Math.min(1, Math.max(0, (travel - 0.8) / 15));
+			const gravelVolume = gravelTires ? rolling * (0.1 + 0.23 * gravelTires / car.wheels.length) : 0;
+			if (gravelTires) gravelBand.frequency.setTargetAtTime(680 + rolling * 480, t, 0.08);
+			gravelGain.gain.setTargetAtTime(gravelVolume, t, 0.06);
 		},
 	};
 }

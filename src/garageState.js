@@ -78,6 +78,10 @@ export const OPTIONS = {
 		{ id: "full", name: "Full" },
 		{ id: "small", name: "Small" },
 	],
+	ghost: [
+		{ id: "off", name: "Off" },
+		{ id: "on", name: "On" },
+	],
 	graphics: [
 		{ id: "high", name: "High" },
 		{ id: "low", name: "Low (faster)" },
@@ -86,7 +90,7 @@ export const OPTIONS = {
 
 export const LABELS = {
 	car: "CAR", kit: "BODY KIT", wheels: "WHEELS", rims: "WHEEL COLOR", paint: "BODY COLOR", decal: "DECAL", decalColor: "DECAL COLOR",
-	glow: "UNDERGLOW", smoke: "TIRE SMOKE", map: "MAP", spawn: "SPAWN", sound: "SOUND", graphics: "GRAPHICS",
+	glow: "UNDERGLOW", smoke: "TIRE SMOKE", map: "MAP", spawn: "SPAWN", sound: "SOUND", ghost: "LAST-RUN GHOST", graphics: "GRAPHICS",
 };
 
 // Colors you can also set with the color wheel.
@@ -96,7 +100,7 @@ export const TABS = [
 	{ id: "car", label: "CAR", rows: ["car", "kit", "wheels", "rims"] },
 	{ id: "paint", label: "PAINT", rows: ["paint", "decal", "decalColor", "glow", "smoke"] },
 	{ id: "upgrades", label: "UPGRADES", rows: PARTS.map((p) => `part:${p.id}`) },
-	{ id: "game", label: "GAME", rows: ["map", "spawn", "sound", "graphics"] },
+	{ id: "game", label: "GAME", rows: ["map", "spawn", "sound", "ghost", "graphics"] },
 ];
 
 const validColor = (c) => Number.isInteger(c) && c >= 0 && c <= 0xffffff;
